@@ -1,0 +1,11 @@
+{
+    "engine": {
+        "alpha_block": { "start": 33000, "end": 33010, "type": "Code", "scene": "engine" },
+        "beta_block": { "start": 70000, "end": 70002, "type": "Code", "scene": "engine", "movable": true },
+        "diary_like": { "start": 40000, "end": 40100, "type": "thinker-def", "scene": "engine" },
+        "intolerant_like": { "start": 41000, "end": 41005, "type": "Code", "scene": "engine" },
+        "combat_like": { "start": 50000, "end": 50004, "type": "Code", "scene": "engine" },
+        "rename_like": { "start": 60000, "end": 60001, "type": "Code", "scene": "engine" },
+        "dialog_like": { "start": 244008, "end": 244009, "type": "Code", "scene": "engine" }
+    }
+}

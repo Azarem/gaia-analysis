@@ -1,0 +1,47 @@
+{
+  "name": "@gaialabs/analysis",
+  "version": "0.1.0",
+  "description": "Tools for AI agents and people who map and audit SNES ROMs with GaiaLabs: notes, names, block regrouping, audit",
+  "type": "module",
+  "bin": {
+    "gaia-analysis": "dist/cli.mjs"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.mts",
+      "import": "./dist/index.mjs"
+    }
+  },
+  "files": [
+    "dist",
+    "AGENTS.md",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=22.18"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsdown",
+    "type-check": "tsc --noEmit",
+    "test": "node --test \"test/*.test.ts\"",
+    "prepublishOnly": "npm run type-check && npm run build && npm test"
+  },
+  "peerDependencies": {
+    "@gaialabs/core": "^1.0.12"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "tsdown": "^0.23.0",
+    "typescript": "^6.0.3"
+  },
+  "keywords": [
+    "rom-hacking",
+    "snes",
+    "disassembly",
+    "ai-agents"
+  ],
+  "license": "MIT"
+}

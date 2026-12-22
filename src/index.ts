@@ -1,0 +1,12 @@
+export * from './project.ts';
+export * from './lib/notes-common.ts';
+export * from './lib/asm-index.ts';
+export * from './notes/merge.ts';
+export * from './notes/merge-check.ts';
+export { applyNames, checkNames } from './notes/names.ts';
+export type { NamesOptions, NamesResult } from './notes/names.ts';
+export { TransformGuard } from './notes/transform-guard.ts';
+export { runAudit } from './audit/audit.ts';
+export type { AuditOptions, BlockStats } from './audit/audit.ts';
+export { applyBlocks, serializeBlocks } from './blocks/blocks-edit.ts';
+export type { BlocksOptions, BlocksResult } from './blocks/blocks-edit.ts';
