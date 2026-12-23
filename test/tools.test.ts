@@ -131,6 +131,10 @@ describe('RAM names', () => {
         assert.match(quiet(() => applyNames(project, twice)).value.errors.join('\n'), /RAM \$1207 appears twice/);
         const wrongOld = writeJson(root, 'wrong.json', [{ ram: '$1210', old: 'seed', new: 'random_seed' }]);
         assert.match(quiet(() => applyNames(project, wrongOld)).value.errors.join('\n'), /is named 'old_seed'/);
+        writeJson(root, 'db-us/mnemonics.json', { '4624': 'old_seed', '4625': 'alpha_block' });
+        const label = writeJson(root, 'label.json', [{ ram: '$1211', old: 'alpha_block', new: 'alphaRam' }]);
+        assert.match(quiet(() => applyNames(project, label)).value.errors.join('\n'), /'alpha_block' is also a label or block name/);
+        writeJson(root, 'db-us/mnemonics.json', { '4624': 'old_seed' });
         const prefixed = writeJson(root, 'prefixed.json', [{ ram: '$1211', old: null, new: 'D_step' }]);
         assert.match(quiet(() => applyNames(project, prefixed)).value.errors.join('\n'), /starts with D_, F_ or FL_/);
 
@@ -145,6 +149,30 @@ describe('RAM names', () => {
         assert.equal(quiet(() => checkNames(project)).value, true);
         // applying it again changes nothing
         assert.deepEqual(quiet(() => applyNames(project, ok)).value.filesChanged, []);
+    }));
+
+    test('an offset name needs its base and follows a rename of it', withProject(({ root, project }) => {
+        writeText(root, 'src/names.ts', NAMES_TS);
+        writeJson(root, 'db-us/mnemonics.json', { '4253': 'region_word', '4255': 'area_109f' });
+        writeText(root, 'docs/ram.md', 'region_word and area_109f, D_area_109f.\n');
+        const noBase = writeJson(root, 'nobase.json', [{ ram: '$10A0', old: null, new: 'storyFlags+3' }]);
+        assert.match(quiet(() => applyNames(project, noBase)).value.errors.join('\n'), /needs 'storyFlags' at \$109D, which is 'region_word'/);
+        const ok = writeJson(root, 'ok.json', [
+            { ram: '$109D', old: 'region_word', new: 'storyFlags' },
+            { ram: '$109F', old: 'area_109f', new: 'storyFlags+2' },
+            { ram: '$10A0', old: null, new: 'storyFlags+3' },
+        ]);
+        const { value } = quiet(() => applyNames(project, ok));
+        assert.deepEqual(value.errors, []);
+        assert.deepEqual(JSON.parse(readText(root, 'db-us/mnemonics.json')), { '4253': 'storyFlags', '4255': 'storyFlags+2', '4256': 'storyFlags+3' });
+        assert.equal(readText(root, 'docs/ram.md'), 'storyFlags and storyFlags+2, D_storyFlags+2.\n');
+        assert.equal(quiet(() => checkNames(project)).value, true);
+        // renaming the base carries its offset names along
+        const base = writeJson(root, 'base.json', [{ ram: '$109D', old: 'storyFlags', new: 'storyBits' }]);
+        assert.deepEqual(quiet(() => applyNames(project, base)).value.errors, []);
+        assert.deepEqual(JSON.parse(readText(root, 'db-us/mnemonics.json')), { '4253': 'storyBits', '4255': 'storyBits+2', '4256': 'storyBits+3' });
+        assert.equal(readText(root, 'docs/ram.md'), 'storyBits and storyBits+2, D_storyBits+2.\n');
+        assert.equal(quiet(() => checkNames(project)).value, true);
     }));
 });
 

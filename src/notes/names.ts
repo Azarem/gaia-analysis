@@ -18,6 +18,9 @@
  *            It is the key of <db>/mnemonics.json (decimal). The extraction prints the name as `$name`, and in parts
  *            with direct page names (gaia-core `direct`) as `D_name` (direct page) or `F_name` / `FL_name` (field of a slot).
  *   old      the name <db>/mnemonics.json has at that address now, or null when it has none.
+ *            A RAM name can also be an offset of another one, in hex as core reads it: { "ram": "$109F", "old": null,
+ *            "new": "storyFlags+2" } needs 'storyFlags' at $109D (in mnemonics.json or in the same spec). Renaming the
+ *            base carries its offset names along (`storyFlags+2` becomes `storyBits+2`).
  *   new      the new name (identifier, not a label, ROM name or other RAM name). A rename rewrites `old`, `D_old`,
  *            `F_old` and `FL_old` like a label.
  *
@@ -73,6 +76,16 @@ type OpKind = 'add' | 'rename' | 'unchanged';
 interface Op { kind: OpKind; address: number; bank: number; old: string | null; name: string; index: number; shadowed?: string }
 
 const IDENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
+/** A RAM name that is an offset of another RAM name, as core reads it: `storyFlags+2` (hex offset). */
+const RAM_OFFSET = /^([A-Za-z_][A-Za-z0-9_]*)([+-])([0-9A-Fa-f]+)$/;
+const isRamName = (v: unknown): v is string => typeof v === 'string' && (IDENT.test(v) || RAM_OFFSET.test(v));
+/** The address an offset name points its base at: `storyFlags+2` at $10A0 has its base at $109E. */
+const ramOffsetBase = (name: string, address: number): { base: string; at: number } | null => {
+    const m = name.match(RAM_OFFSET);
+    if (!m) return null;
+    const n = parseInt(m[3], 16);
+    return { base: m[1], at: m[2] === '+' ? address - n : address + n };
+};
 const TEXT_EXT = /\.(asm|md|json|txt|mdc)$/i;
 const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'extracted', 'extracted-jp', 'plans', 'temp', 'artifacts', 'rebuilt', 'archived']);
 
@@ -155,6 +168,8 @@ export function checkNames(project: Project): boolean {
             if (seenRam.has(v)) bad(`mnemonics.json: duplicate name "${v}" at ${seenRam.get(v)} and ${k}`);
             seenRam.set(v, k);
             if (seenName.has(v)) bad(`mnemonics.json: "${v}" (${k}) is also the ROM name at ${seenName.get(v)}`);
+            const off = ramOffsetBase(v, parseInt(k, 10));
+            if (off && data[String(off.at)] !== off.base) bad(`mnemonics.json: "${v}" (${k}) needs '${off.base}' at ${off.at}, which holds ${data[String(off.at)] === undefined ? 'nothing' : `'${data[String(off.at)]}'`}`);
         }
     }
     const namesTs = readFileSync(project.namesIndexPath, 'utf-8');
@@ -195,7 +210,7 @@ export function applyNames(project: Project, specPath: string, options: NamesOpt
     const mnemonicsPath = join(project.dbDir, 'mnemonics.json');
     const ramNames: Record<string, string> = existsSync(mnemonicsPath) ? loadJsonFile(mnemonicsPath) : {};
     const ramOwner = new Map<string, number>();
-    for (const [k, v] of Object.entries(ramNames)) ramOwner.set(String(v).split(/(?=[+-])/)[0], parseInt(k, 10));
+    for (const [k, v] of Object.entries(ramNames)) if (!RAM_OFFSET.test(String(v))) ramOwner.set(String(v), parseInt(k, 10));
     const ramOps: RamOp[] = [];
 
     // labels defined in extracted/ (and the block names it includes with `?INCLUDE 'name'`)
@@ -225,10 +240,10 @@ export function applyNames(project: Project, specPath: string, options: NamesOpt
         if (e.ram !== undefined) {
             const ram = parseRam(e.ram);
             if (ram === null) { fail(`${where}: 'ram' must be "$1207", "$7F9E00" or a decimal integer`); return; }
-            if (typeof e.new !== 'string' || !IDENT.test(e.new)) { fail(`${where}: 'new' must be an identifier (letters, digits, _)`); return; }
+            if (!isRamName(e.new)) { fail(`${where}: 'new' must be an identifier (letters, digits, _), or one with a hex offset of another RAM name ('storyFlags+2')`); return; }
             if (/^(?:D|F|FL)_/.test(e.new)) { fail(`${where}: '${e.new}' starts with D_, F_ or FL_, which the extraction adds itself`); return; }
             const old = e.old ?? null;
-            if (old !== null && (typeof old !== 'string' || !IDENT.test(old))) { fail(`${where}: 'old' must be an identifier or null`); return; }
+            if (old !== null && !isRamName(old)) { fail(`${where}: 'old' must be a RAM name or null`); return; }
             if (seenRam.has(ram)) { fail(`${where}: RAM ${hexRam(ram)} appears twice`); return; }
             seenRam.add(ram);
             if (seenNew.has(e.new)) { fail(`${where}: new name '${e.new}' appears twice`); return; }
@@ -236,7 +251,6 @@ export function applyNames(project: Project, specPath: string, options: NamesOpt
             const cur = ramNames[String(ram)];
             if (cur === e.new) { ramOps.push({ kind: 'unchanged', address: ram, old, name: e.new, index: i }); return; }
             if ((cur ?? null) !== old) { fail(`${where}: RAM ${hexRam(ram)} is named ${cur === undefined ? 'nothing' : `'${cur}'`} in ${project.db}/mnemonics.json, not ${old === null ? 'nothing' : `'${old}'`}`); return; }
-            if (cur !== undefined && /[+-]/.test(cur)) { fail(`${where}: RAM ${hexRam(ram)} is '${cur}', an offset of another name: rename that one`); return; }
             ramOps.push({ kind: old === null ? 'add' : 'rename', address: ram, old, name: e.new, index: i });
             return;
         }
@@ -293,7 +307,7 @@ export function applyNames(project: Project, specPath: string, options: NamesOpt
 
     const ramFreed = new Set(ramOps.filter(o => o.kind === 'rename').map(o => o.old!));
     for (const o of ramOps) {
-        if (o.kind === 'unchanged') continue;
+        if (o.kind === 'unchanged' || RAM_OFFSET.test(o.name)) continue;   // an offset name is checked against its base below
         const holder = ramOwner.get(o.name);
         if (holder !== undefined && !ramFreed.has(o.name)) fail(`'${o.name}' is already the RAM name at ${hexRam(holder)}`);
         for (const form of ramForms(o.name)) {
@@ -301,7 +315,30 @@ export function applyNames(project: Project, specPath: string, options: NamesOpt
             else if (extractedLabels.has(form) && !freed.has(form)) fail(`'${form}' is already a label in ${project.extracted}/`);
         }
     }
+    const blockFiles = new Set(asmFiles.map(p => p.replace(/^.*[\\/]/, '').replace(/\.asm$/, '')));
+    // A rename rewrites the old name as a word everywhere, so it cannot tell a RAM name from a label of the same spelling
+    for (const o of ramOps) {
+        if (o.kind !== 'rename') continue;
+        for (const form of ramForms(o.old!)) {
+            if (nameOwner.has(form) || extractedLabels.has(form) || blockFiles.has(form)) fail(`RAM ${hexRam(o.address)} '${o.old}': '${form}' is also a label or block name, and a rename would rewrite it too: rename that one first`);
+        }
+    }
     for (const o of ops) if (o.kind !== 'unchanged' && ramOwner.has(o.name) && !ramFreed.has(o.name)) fail(`'${o.name}' is already the RAM name at ${hexRam(ramOwner.get(o.name)!)}`);
+
+    // The RAM names after this spec. An offset name of a renamed base follows it (`old+2` becomes `new+2`), and
+    // every offset name needs its base at the address its offset gives.
+    const finalRam: Record<string, string> = { ...ramNames };
+    for (const o of ramOps) if (o.kind !== 'unchanged') finalRam[String(o.address)] = o.name;
+    const baseRenames = new Map(ramOps.filter(o => o.kind === 'rename' && IDENT.test(o.old!) && IDENT.test(o.name)).map(o => [o.old!, o.name]));
+    const inSpec = new Set(ramOps.map(o => String(o.address)));
+    for (const [k, v] of Object.entries(finalRam)) {
+        const m = v.match(RAM_OFFSET);
+        if (m && !inSpec.has(k) && baseRenames.has(m[1])) finalRam[k] = baseRenames.get(m[1])! + m[2] + m[3];
+    }
+    for (const [k, v] of Object.entries(finalRam)) {
+        const off = ramOffsetBase(v, parseInt(k, 10));
+        if (off && finalRam[String(off.at)] !== off.base) fail(`RAM ${hexRam(parseInt(k, 10))} '${v}' needs '${off.base}' at ${hexRam(off.at)}, which ${finalRam[String(off.at)] === undefined ? 'has no name' : `is '${finalRam[String(off.at)]}'`}`);
+    }
 
     const refOps = ops.filter(o => o.kind !== 'unchanged' && o.old !== null);
     const byOld = new Map(refOps.map(o => [o.old!, o.name]));
@@ -335,8 +372,7 @@ export function applyNames(project: Project, specPath: string, options: NamesOpt
         writes.set(bankPath, existsSync(bankPath) && readFileSync(bankPath, 'utf-8').includes('\r\n') ? bankText.replace(/\n/g, '\r\n') : bankText);
     }
     if (ramOps.some(o => o.kind !== 'unchanged')) {
-        for (const o of ramOps) if (o.kind !== 'unchanged') ramNames[String(o.address)] = o.name;
-        const text = serializeJson(ramNames);
+        const text = serializeJson(finalRam);
         writes.set(mnemonicsPath, existsSync(mnemonicsPath) && readFileSync(mnemonicsPath, 'utf-8').includes('\r\n') ? text.replace(/\n/g, '\r\n') : text);
     }
     if (newBanks.length > 0) {

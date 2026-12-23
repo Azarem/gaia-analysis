@@ -348,13 +348,16 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
         const changedParts = new Set<string>(splitSources);
         for (const [name] of binarySplits) changedParts.add(name);
         if (labelsMayAppear && retyped.size) for (const l of gained) { const p = partAt(offsetOf(l)); if (p) changedParts.add(p); }
-        const inChangedPart = (l: string) => { const p = partAt(offsetOf(l)); return p !== undefined && changedParts.has(p); };
+        // a named label inside such a part (a routine of a part with direct page names) has no offset in its name: take the
+        // line-tracking offset of its first line
+        const firstOffset = (t: string | undefined) => { const m = t?.match(/\{(\d+)\}/); return m ? parseInt(m[1], 10) : -1; };
+        const inChangedPart = (l: string, t?: string) => { const o = offsetOf(l); const p = partAt(o >= 0 ? o : firstOffset(t)); return p !== undefined && changedParts.has(p); };
         const different: string[] = [];
         let firstDiff: string | null = null;
         let compared = 0;
         for (const [label, text] of tb) {
             const other = ta.get(label);
-            if (other === undefined || splitSources.has(label) || changedUnits.has(unitOf.get(label) ?? label) || inChangedPart(label)) continue;
+            if (other === undefined || splitSources.has(label) || changedUnits.has(unitOf.get(label) ?? label) || inChangedPart(label, text)) continue;
             compared++;
             if (other !== text) {
                 different.push(label);

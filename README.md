@@ -63,3 +63,11 @@ With a hand-made link instead of an install there is no `gaia-analysis` command;
 ## Credits
 
 `games/rs1/` builds on data and code of [ViewtifulSlayer/rs1-baserom](https://github.com/ViewtifulSlayer/rs1-baserom), used under the MIT License; see [games/rs1/NOTICE.md](games/rs1/NOTICE.md).
+
+## License
+
+Licensed under the GNU General Public License, version 3 or (at your option) any later version (`GPL-3.0-or-later`); see [LICENSE](LICENSE).
+
+Game data, and disassembly derived from the ROMs, belong to their respective rights holders and are not covered by this license.
+
+Parts imported from ViewtifulSlayer/rs1-baserom keep their MIT License notice; see [games/rs1/NOTICE.md](games/rs1/NOTICE.md).
