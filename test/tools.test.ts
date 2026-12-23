@@ -117,6 +117,37 @@ describe('names', () => {
     }));
 });
 
+describe('RAM names', () => {
+    const NAMES_TS = "import bank03 from '../db-us/names/bank03.json' with { type: 'json' };\n\nconst bankNames: Record<string, string>[] = [\n    bank03,\n];\n";
+
+    test('a RAM name is added, renamed in every printed form, and checked', withProject(({ root, project }) => {
+        writeText(root, 'src/names.ts', NAMES_TS);
+        writeJson(root, 'db-us/mnemonics.json', { '4624': 'old_seed' });
+        writeText(root, 'docs/ram.md', 'old_seed, D_old_seed and F_old_seed; old_seeds is another word.\n');
+        const twice = writeJson(root, 'twice.json', [
+            { ram: '$1207', old: null, new: 'random_min' },
+            { ram: 4615, old: null, new: 'random_low' },
+        ]);
+        assert.match(quiet(() => applyNames(project, twice)).value.errors.join('\n'), /RAM \$1207 appears twice/);
+        const wrongOld = writeJson(root, 'wrong.json', [{ ram: '$1210', old: 'seed', new: 'random_seed' }]);
+        assert.match(quiet(() => applyNames(project, wrongOld)).value.errors.join('\n'), /is named 'old_seed'/);
+        const prefixed = writeJson(root, 'prefixed.json', [{ ram: '$1211', old: null, new: 'D_step' }]);
+        assert.match(quiet(() => applyNames(project, prefixed)).value.errors.join('\n'), /starts with D_, F_ or FL_/);
+
+        const ok = writeJson(root, 'ok.json', [
+            { ram: '$1207', old: null, new: 'random_min' },
+            { ram: '$1210', old: 'old_seed', new: 'random_seed' },
+        ]);
+        const { value } = quiet(() => applyNames(project, ok));
+        assert.deepEqual(value.errors, []);
+        assert.deepEqual(JSON.parse(readText(root, 'db-us/mnemonics.json')), { '4615': 'random_min', '4624': 'random_seed' });
+        assert.equal(readText(root, 'docs/ram.md'), 'random_seed, D_random_seed and F_random_seed; old_seeds is another word.\n');
+        assert.equal(quiet(() => checkNames(project)).value, true);
+        // applying it again changes nothing
+        assert.deepEqual(quiet(() => applyNames(project, ok)).value.filesChanged, []);
+    }));
+});
+
 describe('asm index and audit', () => {
     test('a string line continued with `\\` does not open a label', withProject(({ root }) => {
         writeText(root, 'tree/g/s.asm', '---------------------------------------------\ntext_a `one\\\nlooks_like [a label\\\nend`\n---------------------------------------------\ntext_b `two`\n');

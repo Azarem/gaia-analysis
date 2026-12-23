@@ -11,6 +11,16 @@
  *     { "address": 244008,   "old": null,         "new": "SomeNewLabel" }
  *   ]
  *
+ *   RAM names (<db>/mnemonics.json) use `ram` in place of `address`:
+ *     { "ram": "$1207", "old": null, "new": "random_min" }
+ *     { "ram": "$1712", "old": "battle_mode", "new": "sound_pointer_b" }
+ *   ram      the RAM address as the code reads it: "$1207" (16 bits, low RAM) or "$7F9E00" (long), or a decimal integer.
+ *            It is the key of <db>/mnemonics.json (decimal). The extraction prints the name as `$name`, and in parts
+ *            with direct page names (gaia-core `direct`) as `D_name` (direct page) or `F_name` / `FL_name` (field of a slot).
+ *   old      the name <db>/mnemonics.json has at that address now, or null when it has none.
+ *   new      the new name (identifier, not a label, ROM name or other RAM name). A rename rewrites `old`, `D_old`,
+ *            `F_old` and `FL_old` like a label.
+ *
  *   address  ROM file offset as a plain integer: the `; {n}` line-tracking number of the part's first instruction
  *            (`npm run extract:lt`), which is also the key in the names files. Bank = floor(address / 65536)
  *            picks `bankNN.json`.
@@ -57,7 +67,8 @@ export interface NamesResult {
     filesChanged: string[];
 }
 
-interface SpecEntry { address: number | string; old: string | null; new: string; row?: string; note?: string }
+interface SpecEntry { address?: number | string; ram?: number | string; old: string | null; new: string; row?: string; note?: string }
+interface RamOp { kind: OpKind; address: number; old: string | null; name: string; index: number }
 type OpKind = 'add' | 'rename' | 'unchanged';
 interface Op { kind: OpKind; address: number; bank: number; old: string | null; name: string; index: number; shadowed?: string }
 
@@ -71,6 +82,20 @@ function parseAddress(v: unknown): number | null {
     const t = v.trim();
     return /^\d+$/.test(t) ? parseInt(t, 10) : null;
 }
+
+/** `$1207`, `$7E1207`, `0x1207` or a decimal integer: a RAM address of 16 or 24 bits. */
+function parseRam(v: unknown): number | null {
+    if (typeof v === 'number') return Number.isInteger(v) && v >= 0 && v < 0x1000000 ? v : null;
+    if (typeof v !== 'string') return null;
+    const t = v.trim();
+    const hex = t.match(/^(?:\$|0x)([0-9A-Fa-f]{1,6})$/);
+    if (hex) return parseInt(hex[1], 16);
+    return /^\d+$/.test(t) && parseInt(t, 10) < 0x1000000 ? parseInt(t, 10) : null;
+}
+
+/** The forms in which the extraction prints a RAM name. */
+const ramForms = (name: string) => [name, `D_${name}`, `F_${name}`, `FL_${name}`];
+const hexRam = (a: number) => '$' + a.toString(16).toUpperCase().padStart(a > 0xFFFF ? 6 : 4, '0');
 
 function walk(dir: string, accept: (path: string) => boolean, out: string[], skipDir: (path: string, name: string) => boolean) {
     if (!existsSync(dir)) return;
@@ -117,6 +142,21 @@ export function checkNames(project: Project): boolean {
             seenName.set(data[k], k);
         }
     }
+    // RAM names: formatted like the tool writes them, one address per name, no clash with a ROM name
+    const mnemonicsPath = join(project.dbDir, 'mnemonics.json');
+    if (existsSync(mnemonicsPath)) {
+        const data = loadJsonFile(mnemonicsPath);
+        const onDisk = readFileSync(mnemonicsPath, 'utf-8');
+        const canonical = serializeJson(data);
+        if (onDisk !== canonical && onDisk !== canonical.replace(/\n/g, '\r\n')) bad('mnemonics.json: not sorted / formatted like the tool writes it');
+        const seenRam = new Map<string, string>();
+        for (const [k, v] of Object.entries(data)) {
+            if (!/^\d+$/.test(k)) { bad(`mnemonics.json: key '${k}' is not a decimal address`); continue; }
+            if (seenRam.has(v)) bad(`mnemonics.json: duplicate name "${v}" at ${seenRam.get(v)} and ${k}`);
+            seenRam.set(v, k);
+            if (seenName.has(v)) bad(`mnemonics.json: "${v}" (${k}) is also the ROM name at ${seenName.get(v)}`);
+        }
+    }
     const namesTs = readFileSync(project.namesIndexPath, 'utf-8');
     for (const f of readdirSync(namesDir)) {
         const m = f.match(/^(bank[0-9A-Fa-f]{2})\.json$/);
@@ -151,6 +191,13 @@ export function applyNames(project: Project, specPath: string, options: NamesOpt
         for (const [k, v] of Object.entries(data)) { nameAt.set(parseInt(k, 10), v); nameOwner.set(v, parseInt(k, 10)); }
     }
 
+    // RAM names
+    const mnemonicsPath = join(project.dbDir, 'mnemonics.json');
+    const ramNames: Record<string, string> = existsSync(mnemonicsPath) ? loadJsonFile(mnemonicsPath) : {};
+    const ramOwner = new Map<string, number>();
+    for (const [k, v] of Object.entries(ramNames)) ramOwner.set(String(v).split(/(?=[+-])/)[0], parseInt(k, 10));
+    const ramOps: RamOp[] = [];
+
     // labels defined in extracted/ (and the block names it includes with `?INCLUDE 'name'`)
     const extractedDir = project.extractedDir;
     const asmFiles: string[] = [];
@@ -169,11 +216,30 @@ export function applyNames(project: Project, specPath: string, options: NamesOpt
 
     // ---------------------------------------------------------------- classify entries
     const ops: Op[] = [];
-    const seenAddr = new Set<number>(), seenOld = new Set<string>(), seenNew = new Set<string>();
+    const seenAddr = new Set<number>(), seenOld = new Set<string>(), seenNew = new Set<string>(), seenRam = new Set<number>();
     entries.forEach((e, i) => {
         const where = `entry #${i + 1}${e && typeof e === 'object' && (e as SpecEntry).row ? ` (${(e as SpecEntry).row})` : ''}`;
         if (e === null || typeof e !== 'object' || Array.isArray(e)) { fail(`${where}: must be an object`); return; }
-        for (const k of Object.keys(e)) if (!['address', 'old', 'new', 'row', 'note'].includes(k)) { fail(`${where}: unknown key '${k}'`); return; }
+        for (const k of Object.keys(e)) if (!['address', 'ram', 'old', 'new', 'row', 'note'].includes(k)) { fail(`${where}: unknown key '${k}'`); return; }
+        if ((e.address !== undefined) === (e.ram !== undefined)) { fail(`${where}: give 'address' (a ROM label) or 'ram' (a RAM name), not both`); return; }
+        if (e.ram !== undefined) {
+            const ram = parseRam(e.ram);
+            if (ram === null) { fail(`${where}: 'ram' must be "$1207", "$7F9E00" or a decimal integer`); return; }
+            if (typeof e.new !== 'string' || !IDENT.test(e.new)) { fail(`${where}: 'new' must be an identifier (letters, digits, _)`); return; }
+            if (/^(?:D|F|FL)_/.test(e.new)) { fail(`${where}: '${e.new}' starts with D_, F_ or FL_, which the extraction adds itself`); return; }
+            const old = e.old ?? null;
+            if (old !== null && (typeof old !== 'string' || !IDENT.test(old))) { fail(`${where}: 'old' must be an identifier or null`); return; }
+            if (seenRam.has(ram)) { fail(`${where}: RAM ${hexRam(ram)} appears twice`); return; }
+            seenRam.add(ram);
+            if (seenNew.has(e.new)) { fail(`${where}: new name '${e.new}' appears twice`); return; }
+            seenNew.add(e.new);
+            const cur = ramNames[String(ram)];
+            if (cur === e.new) { ramOps.push({ kind: 'unchanged', address: ram, old, name: e.new, index: i }); return; }
+            if ((cur ?? null) !== old) { fail(`${where}: RAM ${hexRam(ram)} is named ${cur === undefined ? 'nothing' : `'${cur}'`} in ${project.db}/mnemonics.json, not ${old === null ? 'nothing' : `'${old}'`}`); return; }
+            if (cur !== undefined && /[+-]/.test(cur)) { fail(`${where}: RAM ${hexRam(ram)} is '${cur}', an offset of another name: rename that one`); return; }
+            ramOps.push({ kind: old === null ? 'add' : 'rename', address: ram, old, name: e.new, index: i });
+            return;
+        }
         const address = parseAddress(e.address);
         if (address === null) { fail(`${where}: 'address' must be a non-negative integer (the \`; {n}\` line-tracking number)`); return; }
         if (address >= 0x1000000) { fail(`${where}: address ${address} is outside the 24-bit ROM space`); return; }
@@ -225,9 +291,22 @@ export function applyNames(project: Project, specPath: string, options: NamesOpt
         else if (extractedLabels.has(o.name) && !freed.has(o.name)) fail(`'${o.name}' is already a label in ${project.extracted}/`);
     }
 
+    const ramFreed = new Set(ramOps.filter(o => o.kind === 'rename').map(o => o.old!));
+    for (const o of ramOps) {
+        if (o.kind === 'unchanged') continue;
+        const holder = ramOwner.get(o.name);
+        if (holder !== undefined && !ramFreed.has(o.name)) fail(`'${o.name}' is already the RAM name at ${hexRam(holder)}`);
+        for (const form of ramForms(o.name)) {
+            if (nameOwner.has(form) && !freed.has(form)) fail(`'${form}' is already the name at address ${nameOwner.get(form)}`);
+            else if (extractedLabels.has(form) && !freed.has(form)) fail(`'${form}' is already a label in ${project.extracted}/`);
+        }
+    }
+    for (const o of ops) if (o.kind !== 'unchanged' && ramOwner.has(o.name) && !ramFreed.has(o.name)) fail(`'${o.name}' is already the RAM name at ${hexRam(ramOwner.get(o.name)!)}`);
+
     const refOps = ops.filter(o => o.kind !== 'unchanged' && o.old !== null);
     const byOld = new Map(refOps.map(o => [o.old!, o.name]));
     for (const o of refOps) if (o.shadowed && !byOld.has(o.shadowed)) byOld.set(o.shadowed, o.name);
+    for (const o of ramOps) if (o.kind === 'rename') { const a = ramForms(o.old!), b = ramForms(o.name); a.forEach((f, k) => byOld.set(f, b[k])); }
 
     // Derived labels: the `Extract` post-process (scene_actors) cuts the value out of each record and names it
     // `<record label>_value`. That label has no address of its own, so it follows its record: carry it along.
@@ -254,6 +333,11 @@ export function applyNames(project: Project, specPath: string, options: NamesOpt
         const bankPath = join(namesDir, bankFileName(bank));
         const bankText = serializeJson(nameBanks.get(bank)!);
         writes.set(bankPath, existsSync(bankPath) && readFileSync(bankPath, 'utf-8').includes('\r\n') ? bankText.replace(/\n/g, '\r\n') : bankText);
+    }
+    if (ramOps.some(o => o.kind !== 'unchanged')) {
+        for (const o of ramOps) if (o.kind !== 'unchanged') ramNames[String(o.address)] = o.name;
+        const text = serializeJson(ramNames);
+        writes.set(mnemonicsPath, existsSync(mnemonicsPath) && readFileSync(mnemonicsPath, 'utf-8').includes('\r\n') ? text.replace(/\n/g, '\r\n') : text);
     }
     if (newBanks.length > 0) {
         const namesTs = project.namesIndexPath;
@@ -323,6 +407,7 @@ export function applyNames(project: Project, specPath: string, options: NamesOpt
         for (const d of project.textDirs) walk(d, accept, files, skipNames);
         if (!options.localOnly) for (const d of project.relatedDirs) walk(d, accept, files, () => false);
         for (const f of files) {
+            if (resolve(f) === resolve(mnemonicsPath) && ramOps.some(o => o.kind !== 'unchanged')) continue;
             const text = readFileSync(f, 'utf-8');
             const [out, n] = rewrite(text, f.toLowerCase().endsWith('.json') ? reJsonRaw : reText);
             if (n > 0) {
@@ -335,7 +420,12 @@ export function applyNames(project: Project, specPath: string, options: NamesOpt
     // ---------------------------------------------------------------- report / write
     const counts = { add: 0, rename: 0, unchanged: 0 };
     for (const o of ops) counts[o.kind]++;
+    for (const o of ramOps) counts[o.kind]++;
     console.log(`Names: ${entries.length} entries: +${counts.add} added, ~${counts.rename} renamed, =${counts.unchanged} unchanged`);
+    for (const o of ramOps) {
+        if (o.kind === 'unchanged') continue;
+        console.log(`  ${o.kind.padEnd(6)} RAM ${hexRam(o.address).padStart(9)}  ${o.old ?? '(new)'} -> ${o.name}`);
+    }
     for (const o of ops) {
         if (o.kind === 'unchanged') continue;
         console.log(`  ${o.kind.padEnd(6)} ${bankFileName(o.bank)} ${String(o.address).padStart(8)}  ${o.old ?? '(new)'} -> ${o.name}`);

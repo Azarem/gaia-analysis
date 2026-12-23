@@ -10,8 +10,12 @@
  *             comments (the extractor aligns them by printed width), all of which legitimately change
  *             when a label changes file; the `; {address}` tags are part of the text, so a label that moved to
  *             another address would be caught as well. Label set equal: no label lost, none created.
- *   rebuild   the "after" tree assembles (an undefined reference, a duplicate label, a relative branch that no longer
- *             reaches, a bank that overflows all stop the rebuild); the ROM size and SHA-1 are reported for both builds.
+ *   rebuild   the "after" tree assembles as the normal build does, with baserom/ (an undefined reference, a duplicate
+ *             label, a relative branch that no longer reaches, a bank that overflows all stop the rebuild). Its SHA-1 may
+ *             change: the normal build places blocks where it likes, so a regroup moves code.
+ *   exact     the byte-exact test of gaia-core (testByteExact: the tree alone, pinned, against the original ROM) passes
+ *             after the change when it passed before. Splits of data, retypes, to-file and blocks.tolerantReferences
+ *             need it to pass after the change.
  *   includes  every `?INCLUDE` names an existing block or asset, and every cross-file reference has its `?INCLUDE`
  *             (a gap that the "before" tree already had is only a warning), and `block.label` qualifiers name the
  *             block that holds the label.
@@ -103,13 +107,18 @@ function moduleOf(db: DbGameRomModule, s: Snapshot): DbGameRomModule {
     };
 }
 
-interface Build { tree: AsmTree; assets: Set<string>; rom: { sha1: string; size: number } | null; failure: string | null }
+interface Build {
+    tree: AsmTree; assets: Set<string>; rom: { sha1: string; size: number } | null; failure: string | null;
+    /** The byte-exact test of the tree; null with `exactFailure` when it could not run */
+    exact: { passed: boolean; differing: number } | null; exactFailure: string | null;
+}
 
 async function build(project: Project, db: DbGameRomModule, s: Snapshot, dir: string): Promise<Build> {
     const romPath = project.romPath();
-    const { DbRootUtils } = project.core;
+    const { DbRootUtils, extractWithSweep, testByteExact } = project.core;
     const extracted = join(dir, 'extracted');
-    await quiet(async () => DbRootUtils.extractAllContent(DbRootUtils.fromGameModule(moduleOf(db, s)), romPath, extracted));
+    // with the state marker that the byte-exact test asks for
+    await quiet(async () => extractWithSweep(extracted, 'tagged', () => DbRootUtils.extractAllContent(DbRootUtils.fromGameModule(moduleOf(db, s)), romPath, extracted)));
     const tree = loadAsmTree(extracted);
     const assets = listAssetNames(extracted);
     let rom: Build['rom'] = null;
@@ -122,7 +131,15 @@ async function build(project: Project, db: DbGameRomModule, s: Snapshot, dir: st
     } catch (error) {
         failure = error instanceof Error ? error.message : String(error);
     }
-    return { tree, assets, rom, failure };
+    let exact: Build['exact'] = null;
+    let exactFailure: string | null = null;
+    try {
+        const result = await quiet(async () => testByteExact(moduleOf(db, s), { romPath, extractedPath: extracted, outPath: join(dir, 'pinned-test.smc'), mapping: project.byteExact }));
+        exact = { passed: result.passed, differing: result.differing };
+    } catch (error) {
+        exactFailure = error instanceof Error ? error.message : String(error);
+    }
+    return { tree, assets, rom, failure, exact, exactFailure };
 }
 
 const SUB_LINE = /^\s{2}(\w+):\s*(?:;.*)?$/;
@@ -142,7 +159,7 @@ function closureGaps(tree: AsmTree): Set<string> {
 
 /**
  * `binarySplits` (new label -> the Binary part it was cut from): labels a `split-part` of raw data creates on purpose.
- * They may appear and their source part's hex text may shorten, but only if the rebuilt ROM stays byte-identical.
+ * They may appear and their source part's hex text may shorten, but only if the byte-exact test passes.
  */
 export async function verifyRegroup(project: Project, db: DbGameRomModule, before: Snapshot, after: Snapshot, binarySplits: ReadonlyMap<string, string> = new Map(), retyped: ReadonlySet<string> = new Set(), labelsMayAppear = false, toFiles: ReadonlySet<string> = new Set(), joined: ReadonlySet<string> = new Set()): Promise<VerifyReport> {
     const report: VerifyReport = { errors: [], warnings: [], info: [], beforeLabels: new Set() };
@@ -169,11 +186,22 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
         else if (b.rom && a.rom) {
             const same = a.rom.sha1 === b.rom.sha1;
             report.info.push(`rebuild: OK, ${a.rom.size} bytes, SHA-1 ${a.rom.sha1.slice(0, 12)}... (${same ? 'identical to the current build' : `current build ${b.rom.sha1.slice(0, 12)}..., ${b.rom.size} bytes`})`);
-            if (!same && binarySplits.size) report.errors.push(`${binarySplits.size} Binary part split(s) must keep the rebuilt ROM byte-identical, but the SHA-1 changes`);
-            if (!same && retyped.size) report.errors.push(`${retyped.size} retyped part(s) must keep the rebuilt ROM byte-identical, but the SHA-1 changes`);
-            if (!same && toFiles.size) report.errors.push(`${toFiles.size} part(s) that became files must keep the rebuilt ROM byte-identical, but the SHA-1 changes`);
-            if (!same) report.warnings.push('the rebuilt ROM bytes change (the packer places blocks by size, so a regroup may move code inside a bank; verify at runtime). A rename or a scene/order change alone must not do this.');
+            if (!same) report.info.push('the normal build changes: it places blocks where it likes, so a regroup may move code (the byte-exact test checks the bytes)');
         }
+
+        // ---------------------------------------------------------------- byte-exact test
+        const exactAfter = a.exact?.passed === true;
+        if (a.exactFailure) report.errors.push(`the byte-exact test does not run with the new blocks: ${a.exactFailure.split(/\r?\n/)[0]}`);
+        else if (b.exactFailure) report.warnings.push(`the byte-exact test does not run with the current blocks (${b.exactFailure.split(/\r?\n/)[0]}); not compared`);
+        else if (b.exact && a.exact) {
+            if (b.exact.passed && !a.exact.passed) report.errors.push(`the byte-exact test fails with the new blocks: ${a.exact.differing} bytes differ from the original ROM`);
+            else if (!b.exact.passed) report.warnings.push(`the byte-exact test fails already with the current blocks (${b.exact.differing} bytes differ), and ${a.exact.passed ? 'passes' : `${a.exact.differing} bytes differ`} with the new ones`);
+            else report.info.push('byte-exact test: passes with the current and the new blocks');
+        }
+        if (!exactAfter && binarySplits.size) report.errors.push(`${binarySplits.size} Binary part split(s) must keep the byte-exact test passing`);
+        if (!exactAfter && retyped.size) report.errors.push(`${retyped.size} retyped part(s) must keep the byte-exact test passing`);
+        if (!exactAfter && joined.size) report.errors.push(`${joined.size} joined part(s) must keep the byte-exact test passing`);
+        if (!exactAfter && toFiles.size) report.errors.push(`${toFiles.size} part(s) that became files must keep the byte-exact test passing`);
 
         // ---------------------------------------------------------------- label sets and text
         for (const [label, files] of a.tree.duplicates) report.errors.push(`label '${label}' is defined in ${files.join(' and ')} after the change`);
@@ -182,15 +210,15 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
         const GEN = /^(?:loc|code|sub)_([0-9A-F]{6})$/;
         const renamedGen = (l: string, tree: AsmTree) => { const m = GEN.exec(l); return !!m && labelsMayAppear && ['loc', 'code', 'sub'].some(k => tree.labels.has(`${k}_${m[1]}`)); };
         const lost = [...b.tree.labels.keys()].filter(l => !a.tree.labels.has(l) && !(toFiles.has(l) && a.assets.has(l)) && !joined.has(l) && !renamedGen(l, a.tree));
-        if (toFiles.size) report.info.push(`files: ${toFiles.size} part(s) became files, ${[...toFiles].filter(l => a.assets.has(l)).length} found as assets; checked by the byte-identical rebuild`);
+        if (toFiles.size) report.info.push(`files: ${toFiles.size} part(s) became files, ${[...toFiles].filter(l => a.assets.has(l)).length} found as assets; checked by the byte-exact test`);
         const gained = [...a.tree.labels.keys()].filter(l => !b.tree.labels.has(l) && !binarySplits.has(l));
         const splitSources = new Set([...binarySplits.values(), ...retyped]);
         if (retyped.size && a.failure) report.errors.push('retyped parts need a rebuild to prove the bytes are unchanged');
-        if (retyped.size) report.info.push(`retyped: ${retyped.size} part(s), their text changes and is checked by the byte-identical rebuild`);
+        if (retyped.size) report.info.push(`retyped: ${retyped.size} part(s), their text changes and is checked by the byte-exact test`);
         if (binarySplits.size && a.failure) report.errors.push('Binary part splits need a rebuild to prove the bytes are unchanged');
-        if (binarySplits.size) report.info.push(`binary splits: ${binarySplits.size} new data label(s), checked by the byte-identical rebuild`);
+        if (binarySplits.size) report.info.push(`binary splits: ${binarySplits.size} new data label(s), checked by the byte-exact test`);
         if (lost.length) report.errors.push(`${lost.length} label(s) disappear: ${sample(lost)}`);
-        if (gained.length && labelsMayAppear && retyped.size) report.info.push(`labels: ${gained.length} new label(s) at targets of the retyped parts' pointers, checked by the byte-identical rebuild`);
+        if (gained.length && labelsMayAppear && retyped.size) report.info.push(`labels: ${gained.length} new label(s) at targets of the retyped parts' pointers, checked by the byte-exact test`);
         else if (gained.length) report.errors.push(`${gained.length} label(s) appear: ${sample(gained)}`);
 
         const names = new Set<string>([...b.tree.files.keys(), ...a.tree.files.keys()]);
@@ -254,7 +282,7 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
         if (rawAt.size) for (const m of [tb, ta]) for (const [label, text] of m) m.set(label, text.replace(/\$@([0-9A-F]{6})\b/g, (m, h) => { const o = fileOffset(parseInt(h, 16)); const r = o >= 0 ? rawLong(o) : null; return r ? `$@${r}` : m; }));
         // the same for a raw 2-byte address (`LDA $C800, X` with the data bank set at run time): the bank is not in the
         // text, so it is matched by its offset within a bank, and only when exactly one new label has that offset
-        // (the byte-identical rebuild checks the rest)
+        // (the byte-exact test checks the rest)
         if (rawAt.size) {
             const byInBank = new Map<number, string[]>();
             for (const [o, ref] of rawAt) if (o >= 0) byInBank.set(o % bankSize, [...(byInBank.get(o % bankSize) ?? []), ref]);
@@ -274,12 +302,12 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
         }
         // A 2-byte operand that the extractor reads as a reference to a part (`AND #$&bank05_audio+3000`) may read as a
         // number after a cut or a move between blocks, or the other way: compare both sides with references to parts
-        // written as the raw address (the byte-identical rebuild checks the bytes).
+        // written as the raw address (the byte-exact test checks the bytes).
         // Always for a Binary split; for any other regroup only with `blocks.tolerantReferences`.
         const blockOfPart = (s: Snapshot) => { const m = new Map<string, string>(); for (const g of Object.values(s.blocks)) for (const [bn, blk] of Object.entries(g as Record<string, any>)) for (const [n, q] of Object.entries<any>(blk.parts)) m.set(n, bn + ':' + q.start + ':' + q.end); return m; };
         const pb = blockOfPart(before), pa = blockOfPart(after);
         const regrouped = [...pa].some(([n, v]) => pb.has(n) && pb.get(n) !== v) || pa.size !== pb.size;
-        if (project.tolerantReferences && regrouped && a.rom && b.rom && a.rom.sha1 !== b.rom.sha1) report.errors.push('blocks.tolerantReferences compares references by address, so this regroup must keep the rebuilt ROM byte-identical, but the SHA-1 changes');
+        if (project.tolerantReferences && regrouped && !exactAfter) report.errors.push('blocks.tolerantReferences compares references by address, so this regroup must keep the byte-exact test passing');
         if (binarySplits.size || (project.tolerantReferences && regrouped)) {
             const raw = (s: string) => s.replace(/\$&([A-Za-z_][A-Za-z0-9_]*)(?:\+([0-9A-F]+))?/g, (m, n, off) => {
                 // a part start, or a generated label whose name ends in its file offset (`loc_000194`)

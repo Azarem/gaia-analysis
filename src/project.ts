@@ -7,7 +7,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { DbGameRomModule } from '@gaialabs/core';
+import type { ByteExactOptions, DbGameRomModule } from '@gaialabs/core';
 
 export type GaiaCore = typeof import('@gaialabs/core');
 export type MemoryMode = 'Lo' | 'Hi';
@@ -29,6 +29,11 @@ export interface RegionConfig {
     rom?: { env?: string; fallback?: string };
     /** Commands named in messages. Default `npm run extract`, `extract:lt`, `rebuild`; with `-<region>` for another region. */
     commands?: Partial<Commands>;
+    /**
+     * `mapping` of the region's byte-exact test (gaia-core `testByteExact`), for a ROM whose asm is not exact; the same
+     * value as the project's own `npm test` passes. `blocks` runs the test before and after a change.
+     */
+    byteExact?: ByteExactOptions;
 }
 
 export interface Commands { extract: string; extractTagged: string; rebuild: string }
@@ -75,6 +80,8 @@ export interface Project {
     /** What a command of this package needs after `--` to act on this region: empty for the default region. */
     regionFlag: string;
     tolerantReferences: boolean;
+    /** `mapping` of the byte-exact test (RegionConfig.byteExact) */
+    byteExact?: ByteExactOptions;
     /** Path of the ROM. Throws with the ways to set it when there is none. */
     romPath(): string;
     loadDb(): Promise<DbGameRomModule>;
@@ -127,6 +134,7 @@ export function resolveProject(root: string, config: ProjectConfig, regionName?:
         },
         regionFlag: suffix && ` --region=${region}`,
         tolerantReferences: config.blocks?.tolerantReferences ?? false,
+        byteExact: r.byteExact,
         romPath() {
             const fromEnv = r.rom?.env ? process.env[r.rom.env] : undefined;
             if (fromEnv) return fromEnv;
