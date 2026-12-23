@@ -34,7 +34,7 @@ Names and notes must never change the SHA-1. A regroup may, and `blocks` says so
 | Find notes that no longer point at anything | `merge --check` |
 | Group routines into modules, cut or retype data, rename a block | `blocks` |
 
-`--region=<name>` selects another region of the project, `--project=<dir>` another project folder.
+`--region=<name>` selects another region of the project (pass it to the `--check` commands too), `--project=<dir>` another project folder.
 
 ## audit
 

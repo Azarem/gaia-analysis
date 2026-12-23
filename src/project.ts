@@ -72,6 +72,8 @@ export interface Project {
     textDirs: string[];
     relatedDirs: string[];
     commands: Commands;
+    /** What a command of this package needs after `--` to act on this region: empty for the default region. */
+    regionFlag: string;
     tolerantReferences: boolean;
     /** Path of the ROM. Throws with the ways to set it when there is none. */
     romPath(): string;
@@ -123,6 +125,7 @@ export function resolveProject(root: string, config: ProjectConfig, regionName?:
             rebuild: `npm run rebuild${suffix}`,
             ...r.commands,
         },
+        regionFlag: suffix && ` --region=${region}`,
         tolerantReferences: config.blocks?.tolerantReferences ?? false,
         romPath() {
             const fromEnv = r.rom?.env ? process.env[r.rom.env] : undefined;

@@ -853,7 +853,7 @@ function report(project: Project, result: BlocksResult, options: BlocksOptions):
         return result;
     }
     if (options.dryRun) console.log(`\n[DRY RUN] ${result.filesChanged.length} file(s) would change; nothing written.`);
-    else if (result.filesChanged.length > 0) console.log(`\nWrote ${result.filesChanged.length} file(s): ${result.filesChanged.join(', ')}\n\nNext: ${project.commands.extractTagged}, ${project.commands.rebuild}, npm run merge -- --check, npm run names -- --check.`);
+    else if (result.filesChanged.length > 0) console.log(`\nWrote ${result.filesChanged.length} file(s): ${result.filesChanged.join(', ')}\n\nNext: ${project.commands.extractTagged}, ${project.commands.rebuild}, npm run merge -- --check${project.regionFlag}, npm run names -- --check${project.regionFlag}.`);
     else console.log('\nNothing to change.');
     return result;
 }
