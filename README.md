@@ -15,7 +15,7 @@ Extracting and rebuilding a ROM is `@gaialabs/core`. This package is only needed
 
 ## Setup in a baserom
 
-Needs Node 22.18 or later and `@gaialabs/core` 1.0.12 or later.
+Needs Node 22.18 or later and `@gaialabs/core` 1.0.14 or later.
 
 ```
 npm install --save-dev @gaialabs/analysis
