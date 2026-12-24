@@ -9,3 +9,4 @@ __pycache__/
 *.mss
 *.cdl
 *.tgz
+package-lock.json

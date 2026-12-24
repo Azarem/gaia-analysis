@@ -59,7 +59,7 @@ With a hand-made link instead of an install there is no `gaia-analysis` command;
 
 ## Setup in a repository with game folders
 
-No config file: a game folder with `game.json` (gaia-core `loadGameFolder`) says everything. This needs a newer `@gaialabs/core` than 1.0.15.
+No config file: a game folder with `game.json` (gaia-core `loadGameFolder`) says everything. This needs `@gaialabs/core` 1.0.16 or later.
 
 ```
 gaia-analysis audit --game=terranigma --region=eu
