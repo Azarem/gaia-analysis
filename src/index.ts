@@ -1,5 +1,6 @@
 export * from './project.ts';
 export * from './lib/notes-common.ts';
+export { addAliases } from './lib/aliases.ts';
 export * from './lib/asm-index.ts';
 export * from './notes/merge.ts';
 export * from './notes/merge-check.ts';

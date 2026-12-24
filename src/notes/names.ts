@@ -38,7 +38,8 @@
  *   - names already holds `new`         -> unchanged (re-applying a spec is safe)
  *   - a rename of `X` also rewrites references to `X_value` (the cut-out value of an `Extract` post-process record)
  *     to `<new>_value`; that label is derived by the extractor, so it follows its record
- *   - a missing bankNN.json is created and imported in the names index file (src/names.ts)
+ *   - a missing bankNN.json is created and imported in the names index file (src/names.ts), if the project has one
+ *   - in a game folder, each rename is recorded in aliases.json
  *   - notes/{blockNotes,partNotes,comments}: part-note / block-note keys and note text are rewritten (keys stay in their bank)
  *   - <db>/*.json (blocks, files, transforms, overrides...), the `textDirs` of the project config (baserom/ and docs/)
  *     and, unless --local-only, its `relatedDirs`: whole-word replacement
@@ -54,6 +55,7 @@
 import { readFileSync, writeFileSync, existsSync, readdirSync, mkdirSync } from 'node:fs';
 import { dirname, join, resolve, relative, sep } from 'node:path';
 import { loadJsonFile, serializeJson, bankFileName, TOP_LABEL, SUB_LABEL } from '../lib/notes-common.ts';
+import { addAliases } from '../lib/aliases.ts';
 import { relPath } from '../project.ts';
 import type { Project } from '../project.ts';
 
@@ -124,8 +126,8 @@ function walk(dir: string, accept: (path: string) => boolean, out: string[], ski
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** Import path of the names folder, as written in the names index file. */
-function importPrefix(project: Project): string {
-    const rel = relative(dirname(project.namesIndexPath), project.namesDir).split(sep).join('/');
+function importPrefix(indexPath: string, project: Project): string {
+    const rel = relative(dirname(indexPath), project.namesDir).split(sep).join('/');
     return rel.startsWith('.') ? rel : `./${rel}`;
 }
 
@@ -135,7 +137,7 @@ export function checkNames(project: Project): boolean {
     const seenAddr = new Map<number, string>(), seenName = new Map<string, string>();
     let problems = 0;
     const bad = (msg: string) => { console.error(`  X ${msg}`); problems++; };
-    for (const f of readdirSync(namesDir).sort()) {
+    for (const f of existsSync(namesDir) ? readdirSync(namesDir).sort() : []) {
         const m = f.match(/^bank([0-9A-Fa-f]{2})\.json$/);
         if (!m) { bad(`${f}: not a bankNN.json file`); continue; }
         const bank = parseInt(m[1], 16);
@@ -172,10 +174,12 @@ export function checkNames(project: Project): boolean {
             if (off && data[String(off.at)] !== off.base) bad(`mnemonics.json: "${v}" (${k}) needs '${off.base}' at ${off.at}, which holds ${data[String(off.at)] === undefined ? 'nothing' : `'${data[String(off.at)]}'`}`);
         }
     }
-    const namesTs = readFileSync(project.namesIndexPath, 'utf-8');
-    for (const f of readdirSync(namesDir)) {
-        const m = f.match(/^(bank[0-9A-Fa-f]{2})\.json$/);
-        if (m && !namesTs.includes(`'${importPrefix(project)}/${f}'`)) bad(`${f} is not imported in ${project.namesIndex}`);
+    if (project.namesIndexPath !== null) {
+        const namesTs = readFileSync(project.namesIndexPath, 'utf-8');
+        for (const f of readdirSync(namesDir)) {
+            const m = f.match(/^(bank[0-9A-Fa-f]{2})\.json$/);
+            if (m && !namesTs.includes(`'${importPrefix(project.namesIndexPath, project)}/${f}'`)) bad(`${f} is not imported in ${project.namesIndex}`);
+        }
     }
     console.log(problems === 0 ? `Names check: OK (${seenAddr.size} names)` : `Names check: ${problems} problem(s)`);
     return problems === 0;
@@ -375,7 +379,7 @@ export function applyNames(project: Project, specPath: string, options: NamesOpt
         const text = serializeJson(finalRam);
         writes.set(mnemonicsPath, existsSync(mnemonicsPath) && readFileSync(mnemonicsPath, 'utf-8').includes('\r\n') ? text.replace(/\n/g, '\r\n') : text);
     }
-    if (newBanks.length > 0) {
+    if (newBanks.length > 0 && project.namesIndexPath !== null) {
         const namesTs = project.namesIndexPath;
         let t = readFileSync(namesTs, 'utf-8');
         const eol = t.includes('\r\n') ? '\r\n' : '\n';
@@ -385,12 +389,21 @@ export function applyNames(project: Project, specPath: string, options: NamesOpt
             const last = imports[imports.length - 1];
             if (!last) { fail(`${project.namesIndex}: no 'import bankNN' line found to extend`); break; }
             const at = last.index! + last[0].length;
-            t = t.slice(0, at) + `${eol}import ${id} from '${importPrefix(project)}/${id}.json' with { type: 'json' };` + t.slice(at);
+            t = t.slice(0, at) + `${eol}import ${id} from '${importPrefix(namesTs, project)}/${id}.json' with { type: 'json' };` + t.slice(at);
             const arr = t.match(/(const bankNames[^=]*=\s*\[[\s\S]*?)(\r?\n\];)/);
             if (!arr) { fail(`${project.namesIndex}: bankNames array not found`); break; }
             t = t.replace(arr[1] + arr[2], `${arr[1]}${eol}    ${id},${arr[2]}`);
         }
         writes.set(namesTs, t);
+    }
+
+    // ---------------------------------------------------------------- plan: aliases
+    if (project.aliasesPath !== null && result.errors.length === 0) {
+        const renames = new Map(byOld);
+        // the D_, F_ and FL_ forms of a RAM name follow from the name; an offset name follows from its base
+        for (const o of ramOps) if (o.kind === 'rename') { for (const form of ramForms(o.old!)) if (form !== o.old || RAM_OFFSET.test(o.old!) || RAM_OFFSET.test(o.name)) renames.delete(form); }
+        const text = addAliases(project.aliasesPath, renames);
+        if (text !== null) writes.set(project.aliasesPath, text);
     }
 
     // ---------------------------------------------------------------- plan: references
@@ -443,6 +456,7 @@ export function applyNames(project: Project, specPath: string, options: NamesOpt
         for (const d of project.textDirs) walk(d, accept, files, skipNames);
         if (!options.localOnly) for (const d of project.relatedDirs) walk(d, accept, files, () => false);
         for (const f of files) {
+            if (project.aliasesPath !== null && resolve(f) === resolve(project.aliasesPath)) continue;   // holds old names on purpose
             if (resolve(f) === resolve(mnemonicsPath) && ramOps.some(o => o.kind !== 'unchanged')) continue;
             const text = readFileSync(f, 'utf-8');
             const [out, n] = rewrite(text, f.toLowerCase().endsWith('.json') ? reJsonRaw : reText);
@@ -467,7 +481,7 @@ export function applyNames(project: Project, specPath: string, options: NamesOpt
         console.log(`  ${o.kind.padEnd(6)} ${bankFileName(o.bank)} ${String(o.address).padStart(8)}  ${o.old ?? '(new)'} -> ${o.name}`);
     }
     for (const [f, n] of perFile.sort((a, b) => a[0].localeCompare(b[0]))) console.log(`  ${String(n).padStart(5)} ref  ${f}`);
-    if (newBanks.length > 0) console.log(`  new bank file(s): ${newBanks.map(bankFileName).join(', ')} (imported in ${project.namesIndex})`);
+    if (newBanks.length > 0) console.log(`  new bank file(s): ${newBanks.map(bankFileName).join(', ')}${project.namesIndex === null ? '' : ` (imported in ${project.namesIndex})`}`);
 
     if (result.errors.length > 0) return report(project, result, options);
 

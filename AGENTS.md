@@ -39,6 +39,21 @@ Names and notes never change either SHA-1. A regroup may change the normal build
 
 `--region=<name>` selects another region of the project (pass it to the `--check` commands too), `--project=<dir>` another project folder.
 
+## Game folders
+
+In a repository with `games/<id>/game.json` (`gaia-games`) there is no `gaia.config.ts`. Pass the game and the region to every command:
+
+```
+npm run names -- <spec.json> --game=terranigma --region=eu --dry-run
+```
+
+- The database is `games/<id>/regions/<region>/`, the notes `notes/<region>/`, the patches `patches/<region>/`.
+- The extraction is `local/<id>/extracted/<region>/`. `npm run extract <id> <region>` writes it, always with tags. The ROM path is in the variable `<ID>_<REGION>_ROM`.
+- `npm test <id> <region>` extracts and runs the byte-exact test; `npm run rebuild <id> <region>` is the normal build.
+- `names` and `blocks` record each rename in `aliases.json` under `unreleased`, so that mods can follow it. Do not edit it by hand.
+- `--allow-code` is needed for a game whose `game.json` declares `code`. It runs that code.
+- Specs, plans and reports go to `local/<id>/`, never into the game folder.
+
 ## audit
 
 Read-only. Run it first to choose what to work on, and again to measure progress.

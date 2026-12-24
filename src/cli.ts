@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 /** Command line of @gaialabs/analysis. The commands and their spec formats are described in AGENTS.md (`help <command>`). */
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import type { ParseArgsConfig } from 'node:util';
-import { findProjectRoot, loadProject } from './project.ts';
+import { CONFIG_FILES, findGameFolder, findProjectRoot, loadGameProject, loadProject } from './project.ts';
 import type { Project } from './project.ts';
 import { merge } from './notes/merge.ts';
 import { mergeCheckCli, pruneNotes } from './notes/merge-check.ts';
@@ -64,7 +65,7 @@ const COMMANDS: Record<string, Command> = {
     },
 };
 
-const COMMON = { project: text, region: text, help: { type: 'boolean', short: 'h' } } as const;
+const COMMON = { project: text, game: text, region: text, 'allow-code': flag, help: { type: 'boolean', short: 'h' } } as const;
 
 function printHelp(name?: string): boolean {
     if (name !== undefined) {
@@ -74,7 +75,7 @@ function printHelp(name?: string): boolean {
         console.error(`Unknown command: ${name}`);
     }
     const lines = Object.entries(COMMANDS).map(([n, c]) => `  ${n.padEnd(8)} ${c.summary}`);
-    (name === undefined ? console.log : console.error)(`Usage: gaia-analysis <command> [options]\n\n${lines.join('\n')}\n  help     help <command> prints the options and the spec format\n\nOptions of every command: --project=<dir> (default: the nearest folder with gaia.config.ts), --region=<name>`);
+    (name === undefined ? console.log : console.error)(`Usage: gaia-analysis <command> [options]\n\n${lines.join('\n')}\n  help     help <command> prints the options and the spec format\n\nOptions of every command: --project=<dir> (default: the nearest folder with gaia.config.ts), --region=<name>\nIn a repository with games/<id>/game.json: --game=<id> --region=<name>, --allow-code for a game that contains code`);
     return name === undefined;
 }
 
@@ -91,9 +92,15 @@ async function main(argv: string[]): Promise<boolean> {
     const values = parsed.values as Values;
     if (values.help) return printHelp(name);
 
-    const root = str(values.project) ?? findProjectRoot(process.cwd());
-    if (root === null) { console.error('No gaia.config.ts in this folder or above it; use --project=<dir>.'); return false; }
-    const ok = await command.run(await loadProject(root, str(values.region)), parsed.positionals, values);
+    const from = str(values.project) ?? process.cwd(), id = str(values.game), region = str(values.region);
+    let project: Project;
+    const root = id === undefined ? str(values.project) ?? findProjectRoot(from) : null;
+    const game = id !== undefined || root === null || !CONFIG_FILES.some(f => existsSync(join(root, f))) ? findGameFolder(from, id) : null;
+    if (game !== null) project = await loadGameProject(game, { region, allowCode: values['allow-code'] === true });
+    else if (id !== undefined) { console.error(`There is no games/${id}/game.json in this folder or above it.`); return false; }
+    else if (root === null) { console.error('No gaia.config.ts in this folder or above it; use --project=<dir>, or --game=<id> in a repository with game folders.'); return false; }
+    else project = await loadProject(root, region);
+    const ok = await command.run(project, parsed.positionals, values);
     return ok ?? usage();
 }
 

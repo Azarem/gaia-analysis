@@ -57,6 +57,16 @@ export default defineProject({
 
 With a hand-made link instead of an install there is no `gaia-analysis` command; use `node node_modules/@gaialabs/analysis/dist/cli.mjs audit` and so on.
 
+## Setup in a repository with game folders
+
+No config file: a game folder with `game.json` (gaia-core `loadGameFolder`) says everything. This needs a newer `@gaialabs/core` than 1.0.15.
+
+```
+gaia-analysis audit --game=terranigma --region=eu
+```
+
+See "Game folders" in [AGENTS.md](AGENTS.md).
+
 ## Repository
 
 - `src/`: the package. `npm run build`, `npm run type-check`, `npm test`.

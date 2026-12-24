@@ -3,6 +3,8 @@
  *
  * A baserom has a `gaia.config.ts` in its root whose default export is `defineProject({ ... })`. `resolveProject`
  * turns one region of it into the `Project` that every tool takes as its first argument.
+ *
+ * A game folder (`game.json`, gaia-core `loadGameFolder`) needs no config: `loadGameProject` makes its `Project`.
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
@@ -72,8 +74,13 @@ export interface Project {
     extractedDir: string;
     notesDir: string;
     baseromDir: string;
-    namesIndex: string;
-    namesIndexPath: string;
+    /** Null in a game folder: its names files are found by themselves */
+    namesIndex: string | null;
+    namesIndexPath: string | null;
+    /** aliases.json, where renames are recorded for mods. Null in a project without one. */
+    aliasesPath: string | null;
+    /** File types of the region with those it takes over from another one. Null: <db>/fileTypes.json has them all. */
+    fileTypes: Record<string, unknown> | null;
     textDirs: string[];
     relatedDirs: string[];
     commands: Commands;
@@ -124,6 +131,8 @@ export function resolveProject(root: string, config: ProjectConfig, regionName?:
         baseromDir: abs(baserom),
         namesIndex,
         namesIndexPath: abs(namesIndex),
+        aliasesPath: null,
+        fileTypes: null,
         textDirs: [...new Set([...(config.textDirs ?? [baserom, 'docs']), r.db].map(abs))],
         relatedDirs: (config.relatedDirs ?? []).map(abs),
         commands: {
@@ -164,6 +173,67 @@ export async function loadProject(root: string, region?: string): Promise<Projec
     const config = (await import(pathToFileURL(file).href)).default as ProjectConfig | undefined;
     if (!config?.regions || !config.core) throw new Error(`${file}: the default export must be defineProject({ core, defaultRegion, regions })`);
     return resolveProject(root, config, region);
+}
+
+export interface GameProjectOptions {
+    region?: string;
+    /** Run the code that game.json declares (gaia-core `loadGameFolder`) */
+    allowCode?: boolean;
+}
+
+/** The game folder at or above `from`, or with `id` the folder `games/<id>` of the repository around `from`. */
+export function findGameFolder(from: string, id?: string): string | null {
+    for (let dir = resolve(from); ; dir = dirname(dir)) {
+        const folder = id === undefined ? dir : join(dir, 'games', id);
+        if (existsSync(join(folder, 'game.json'))) return folder;
+        if (dirname(dir) === dir) return null;
+    }
+}
+
+/** One region of a game folder. Extracts and builds are in `local/` of the repository (gaia-core `gameWorkspace`). */
+export async function loadGameProject(folder: string, options: GameProjectOptions = {}): Promise<Project> {
+    const core: GaiaCore = await import('@gaialabs/core');
+    if (!core.loadGameFolder) throw new Error('this @gaialabs/core cannot load game folders; it needs a newer version');
+    folder = resolve(folder);
+    const manifest = core.readGameManifest(folder);
+    const names = Object.keys(manifest.regions), region = options.region ?? names[0];
+    if (options.region === undefined && names.length > 1) console.log(`Region: ${region} (--region=${names.join('|')})`);
+    const { root } = core.gameWorkspace(folder, region);
+    const env = join(root, '.env.local');
+    if (existsSync(env)) process.loadEnvFile(env);
+    const { extractedDir, romVariable } = core.gameWorkspace(folder, region);   // again: .env.local may move local/
+
+    const load = async () => (await core.loadGameFolder(folder, region, { allowCode: options.allowCode })).module;
+    const module = await load();
+    const memoryMode = module.config.memoryMode as MemoryMode;
+    const show = (path: string) => relative(root, path).split(sep).join('/');
+    const dbDir = join(folder, 'regions', region), baseromDir = join(folder, 'patches', region);
+    const target = root === folder ? region : `${manifest.id} ${region}`;
+    const byteExact = join(dbDir, 'byteExact.json');
+    return {
+        root, region, core, memoryMode,
+        bankShift: memoryMode === 'Lo' ? 15 : 16,
+        db: show(dbDir), dbDir,
+        namesDir: join(dbDir, 'names'),
+        extracted: show(extractedDir), extractedDir,
+        notesDir: join(folder, 'notes', region),
+        baseromDir,
+        namesIndex: null, namesIndexPath: null,
+        aliasesPath: join(dbDir, 'aliases.json'),
+        fileTypes: module.fileTypes as Record<string, unknown>,
+        textDirs: [dbDir, baseromDir, join(folder, 'docs')],
+        relatedDirs: [],
+        commands: { extract: `npm run extract ${target}`, extractTagged: `npm run extract ${target}`, rebuild: `npm run rebuild ${target}` },
+        regionFlag: ` --game=${manifest.id} --region=${region}`,
+        tolerantReferences: false,
+        byteExact: existsSync(byteExact) ? JSON.parse(readFileSync(byteExact, 'utf-8')) as ByteExactOptions : undefined,
+        romPath() {
+            const path = process.env[romVariable];
+            if (path) return path;
+            throw new Error(`no ROM for region '${region}': set ${romVariable} (for example in .env.local)`);
+        },
+        loadDb: load,
+    };
 }
 
 /** Path relative to the project, with `/` separators (for messages). */

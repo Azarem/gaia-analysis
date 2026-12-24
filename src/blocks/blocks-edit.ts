@@ -95,6 +95,7 @@
 
 import { readFileSync, writeFileSync, existsSync, readdirSync, mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { addAliases } from '../lib/aliases.ts';
 import { bankFileName, loadJsonFile, serializeJson } from '../lib/notes-common.ts';
 import { replaceWords } from '../lib/asm-index.ts';
 import { verifyRegroup } from './blocks-verify.ts';
@@ -729,7 +730,7 @@ export async function applyBlocks(project: Project, specPath: string, options: B
     const filesText = existsSync(filesJsonPath) ? readFileSync(filesJsonPath, 'utf-8') : '{}\n';
     const currentFiles = JSON.parse(filesText) as Record<string, Record<string, Record<string, any>>>;
     for (const scenes of Object.values(currentFiles)) for (const scene of Object.values(scenes)) for (const name of Object.keys(scene)) fileNames.add(name);
-    const fileTypes = JSON.parse(readFileSync(join(project.dbDir, 'fileTypes.json'), 'utf-8')) as Record<string, unknown>;
+    const fileTypes = project.fileTypes ?? JSON.parse(readFileSync(join(project.dbDir, 'fileTypes.json'), 'utf-8')) as Record<string, unknown>;
 
     const w: Work = {
         blocks: structuredClone(current),
@@ -826,6 +827,11 @@ export async function applyBlocks(project: Project, specPath: string, options: B
         textMap.set(o, n);
     }
 
+    if (project.aliasesPath !== null) {
+        const text = addAliases(project.aliasesPath, textMap);
+        if (text !== null) writes.set(project.aliasesPath, text);
+    }
+
     // notes/: block-note keys move with the block (and into the bank of its first byte); all three tiers get the text rewrite
     const noteEol = (bank: number, kind: string) => { const p = join(project.notesDir, kind, bankFileName(bank)); return existsSync(p) ? eolOf(readFileSync(p, 'utf-8')) : '\n'; };
     const newBanks = new Map<number, Record<string, string>>();
@@ -860,6 +866,7 @@ export async function applyBlocks(project: Project, specPath: string, options: B
         for (const d of project.textDirs) walk(d, files, skip);
         for (const f of files) {
             if (resolve(f) === resolve(blocksPath) || resolve(f) === resolve(transformsPath)) continue;
+            if (project.aliasesPath !== null && resolve(f) === resolve(project.aliasesPath)) continue;   // holds old names on purpose
             const text = readFileSync(f, 'utf-8');
             const out = replaceWords(text, textMap);
             if (out !== text) { writes.set(f, out); perFile.push([rel(f), 1]); }
