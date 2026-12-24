@@ -13,6 +13,8 @@ Tools with which AI agents (and people) map and audit SNES ROMs in [GaiaLabs](ht
 
 Extracting and rebuilding a ROM is `@gaialabs/core`. This package is only needed during development. It contains no ROM data: you supply the ROM.
 
+Questions, ideas or bug reports? Join the [GaiaLabs Discord](https://discord.com/invite/TbeN7YA2F7).
+
 ## Setup in a baserom
 
 Needs Node 22.18 or later and `@gaialabs/core` 1.0.14 or later.
