@@ -65,7 +65,7 @@ const COMMANDS: Record<string, Command> = {
     },
 };
 
-const COMMON = { project: text, game: text, region: text, 'allow-code': flag, help: { type: 'boolean', short: 'h' } } as const;
+const COMMON = { project: text, game: text, region: text, help: { type: 'boolean', short: 'h' } } as const;
 
 function printHelp(name?: string): boolean {
     if (name !== undefined) {
@@ -75,7 +75,7 @@ function printHelp(name?: string): boolean {
         console.error(`Unknown command: ${name}`);
     }
     const lines = Object.entries(COMMANDS).map(([n, c]) => `  ${n.padEnd(8)} ${c.summary}`);
-    (name === undefined ? console.log : console.error)(`Usage: gaia-analysis <command> [options]\n\n${lines.join('\n')}\n  help     help <command> prints the options and the spec format\n\nOptions of every command: --project=<dir> (default: the nearest folder with gaia.config.ts), --region=<name>\nIn a repository with games/<id>/game.json: --game=<id> --region=<name>, --allow-code for a game that contains code`);
+    (name === undefined ? console.log : console.error)(`Usage: gaia-analysis <command> [options]\n\n${lines.join('\n')}\n  help     help <command> prints the options and the spec format\n\nOptions of every command: --project=<dir> (default: the nearest folder with gaia.config.ts), --region=<name>\nIn a repository with games/<id>/game.json: --game=<id> --region=<name>`);
     return name === undefined;
 }
 
@@ -96,7 +96,7 @@ async function main(argv: string[]): Promise<boolean> {
     let project: Project;
     const root = id === undefined ? str(values.project) ?? findProjectRoot(from) : null;
     const game = id !== undefined || root === null || !CONFIG_FILES.some(f => existsSync(join(root, f))) ? findGameFolder(from, id) : null;
-    if (game !== null) project = await loadGameProject(game, { region, allowCode: values['allow-code'] === true });
+    if (game !== null) project = await loadGameProject(game, { region });
     else if (id !== undefined) { console.error(`There is no games/${id}/game.json in this folder or above it.`); return false; }
     else if (root === null) { console.error('No gaia.config.ts in this folder or above it; use --project=<dir>, or --game=<id> in a repository with game folders.'); return false; }
     else project = await loadProject(root, region);

@@ -81,6 +81,8 @@ export interface Project {
     aliasesPath: string | null;
     /** File types of the region with those it takes over from another one. Null: <db>/fileTypes.json has them all. */
     fileTypes: Record<string, unknown> | null;
+    /** Notes of the region with those it takes over from another one. Null: `notesDir` has them all. */
+    sharedNotes: { blockNotes: Record<string, string>; partNotes: Record<string, string> } | null;
     textDirs: string[];
     relatedDirs: string[];
     commands: Commands;
@@ -133,6 +135,7 @@ export function resolveProject(root: string, config: ProjectConfig, regionName?:
         namesIndexPath: abs(namesIndex),
         aliasesPath: null,
         fileTypes: null,
+        sharedNotes: null,
         textDirs: [...new Set([...(config.textDirs ?? [baserom, 'docs']), r.db].map(abs))],
         relatedDirs: (config.relatedDirs ?? []).map(abs),
         commands: {
@@ -177,8 +180,6 @@ export async function loadProject(root: string, region?: string): Promise<Projec
 
 export interface GameProjectOptions {
     region?: string;
-    /** Run the code that game.json declares (gaia-core `loadGameFolder`) */
-    allowCode?: boolean;
 }
 
 /** The game folder at or above `from`, or with `id` the folder `games/<id>` of the repository around `from`. */
@@ -190,7 +191,9 @@ export function findGameFolder(from: string, id?: string): string | null {
     }
 }
 
-/** One region of a game folder. Extracts and builds are in `local/` of the repository (gaia-core `gameWorkspace`). */
+/**
+ * One region of a game folder. Runs the code its game.json declares, as `loadProject` runs gaia.config.ts. Extracts and builds are in `local/` of the repository (gaia-core `gameWorkspace`).
+ */
 export async function loadGameProject(folder: string, options: GameProjectOptions = {}): Promise<Project> {
     const core: GaiaCore = await import('@gaialabs/core');
     if (!core.loadGameFolder) throw new Error('this @gaialabs/core cannot load game folders; it needs a newer version');
@@ -203,7 +206,7 @@ export async function loadGameProject(folder: string, options: GameProjectOption
     if (existsSync(env)) process.loadEnvFile(env);
     const { extractedDir, romVariable } = core.gameWorkspace(folder, region);   // again: .env.local may move local/
 
-    const load = async () => (await core.loadGameFolder(folder, region, { allowCode: options.allowCode })).module;
+    const load = async () => (await core.loadGameFolder(folder, region, { allowCode: true })).module;
     const module = await load();
     const memoryMode = module.config.memoryMode as MemoryMode;
     const show = (path: string) => relative(root, path).split(sep).join('/');
@@ -221,6 +224,7 @@ export async function loadGameProject(folder: string, options: GameProjectOption
         namesIndex: null, namesIndexPath: null,
         aliasesPath: join(dbDir, 'aliases.json'),
         fileTypes: module.fileTypes as Record<string, unknown>,
+        sharedNotes: { blockNotes: module.blockNotes ?? {}, partNotes: module.partNotes ?? {} },
         textDirs: [dbDir, baseromDir, join(folder, 'docs')],
         relatedDirs: [],
         commands: { extract: `npm run extract ${target}`, extractTagged: `npm run extract ${target}`, rebuild: `npm run rebuild ${target}` },

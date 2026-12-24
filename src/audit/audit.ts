@@ -106,7 +106,7 @@ function readBlockDefs(project: Project): BlockDef[] {
 
 function loadNotes(project: Project, kind: string): Record<string, string> {
     const dir = join(project.notesDir, kind);
-    const merged: Record<string, string> = {};
+    const merged: Record<string, string> = { ...(kind === 'blockNotes' || kind === 'partNotes' ? project.sharedNotes?.[kind] : undefined) };
     if (!existsSync(dir)) return merged;
     for (const f of readdirSync(dir)) if (/^bank[0-9A-Fa-f]{2}\.json$/.test(f)) Object.assign(merged, loadJsonFile(join(dir, f)));
     return merged;

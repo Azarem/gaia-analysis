@@ -51,7 +51,7 @@ npm run names -- <spec.json> --game=terranigma --region=eu --dry-run
 - The extraction is `local/<id>/extracted/<region>/`. `npm run extract <id> <region>` writes it, always with tags. The ROM path is in the variable `<ID>_<REGION>_ROM`.
 - `npm test <id> <region>` extracts and runs the byte-exact test; `npm run rebuild <id> <region>` is the normal build.
 - `names` and `blocks` record each rename in `aliases.json` under `unreleased`, so that mods can follow it. Do not edit it by hand.
-- `--allow-code` is needed for a game whose `game.json` declares `code`. It runs that code.
+- Block and part notes are shared: a region also shows those of the region it extends, except on names made from an address (`code_0080DF`). Change a shared note in the region that holds it; a note written with another `--region` replaces it there only. Comments belong to one region, and usually only the main one needs them.
 - Specs, plans and reports go to `local/<id>/`, never into the game folder.
 
 ## audit

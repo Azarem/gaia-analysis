@@ -33,6 +33,8 @@ describe('game folders', () => {
         const us = await project(root), jp = await project(root, 'jp');
         assert.deepEqual([us.db, us.extracted, us.memoryMode, us.regionFlag], [`${GAME}/regions/us`, 'local/mini/extracted/us', 'Hi', ' --game=mini --region=us']);
         assert.deepEqual([jp.memoryMode, Object.keys(jp.fileTypes!)], ['Hi', ['Bitmap']]);
+        assert.equal(jp.sharedNotes!.partNotes.AlphaMain, 'Alpha main part note.');
+        assert.equal(jp.sharedNotes!.partNotes.sub_0B9CE8, undefined);
         assert.throws(() => us.romPath(), /set MINI_US_ROM/);
         mkdirSync(join(root, 'docs'));
         assert.equal(findGameFolder(join(root, 'docs'), 'mini'), join(root, GAME));
